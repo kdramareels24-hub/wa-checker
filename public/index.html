@@ -25,22 +25,15 @@
 
     <!-- Input Card -->
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
-      <div class="grid md:grid-cols-2 gap-4">
-        <div>
-          <label class="block text-sm font-medium text-slate-300 mb-2">1. Upload CSV / TXT File</label>
-          <input type="file" id="fileInput" accept=".csv,.txt"
-            class="block w-full text-sm text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-emerald-600 file:text-white hover:file:bg-emerald-500 cursor-pointer" />
-        </div>
-        <div>
-          <label class="block text-sm font-medium text-slate-300 mb-2">Default Country Code (agar 10 digit ho)</label>
-          <input type="text" id="countryCode" value="91"
-            class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500" />
-        </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-300 mb-2">1. Upload CSV / TXT File (Country code ke saath)</label>
+        <input type="file" id="fileInput" accept=".csv,.txt"
+          class="block w-full text-sm text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-emerald-600 file:text-white hover:file:bg-emerald-500 cursor-pointer" />
       </div>
 
       <div>
-        <label class="block text-sm font-medium text-slate-300 mb-2">2. Ya Direct Numbers Paste Karein (Har line me ek)</label>
-        <textarea id="numberInput" rows="6" placeholder="919876543210&#10;9876543211&#10;+91 98765 43212"
+        <label class="block text-sm font-medium text-slate-300 mb-2">2. Ya Direct Numbers Paste Karein (Country code ke saath, har line me ek)</label>
+        <textarea id="numberInput" rows="6" placeholder="919876543210&#10;12345678901&#10;+91 98765 43212"
           class="w-full bg-slate-800 border border-slate-700 rounded-xl p-3 text-sm font-mono focus:outline-none focus:border-emerald-500"></textarea>
       </div>
 
@@ -78,7 +71,13 @@
     </div>
 
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6">
-      <label class="block text-sm font-medium text-emerald-400 mb-2">Registered WhatsApp Numbers (Live Output)</label>
+      <div class="flex items-center justify-between mb-2">
+        <label class="text-sm font-medium text-emerald-400">Registered WhatsApp Numbers (Live Output)</label>
+        <button id="copyBtn" onclick="copyResults()"
+          class="px-3 py-1.5 bg-emerald-600/20 text-emerald-400 border border-emerald-600/40 rounded-lg text-xs font-semibold hover:bg-emerald-600/30 transition">
+          Copy All Numbers
+        </button>
+      </div>
       <textarea id="outputBox" rows="8" readonly
         class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm font-mono text-emerald-300"></textarea>
     </div>
@@ -88,7 +87,6 @@
     let activeNumbers = [];
     let isRunning = false;
 
-    // Poll WhatsApp Status & QR every 3 seconds
     async function pollStatus() {
       try {
         const res = await fetch('/api/status');
@@ -118,7 +116,6 @@
       pollStatus();
     }
 
-    // File Upload Reader (CSV / TXT)
     document.getElementById('fileInput').addEventListener('change', (e) => {
       const file = e.target.files[0];
       if (!file) return;
@@ -129,35 +126,47 @@
       reader.readAsText(file);
     });
 
-    // Clean & Extract Numbers
-    function extractCleanNumbers(rawText) {
-      const cc = document.getElementById('countryCode').value.replace(/\D/g, '') || '91';
-      const matches = rawText.match(/[\d+\-\s()]{8,20}/g) || [];
+    // Split by line/comma/semicolon & validate country code
+    function parseAndValidateNumbers(rawText) {
+      const tokens = rawText.split(/[\r\n,;]+/);
       const uniqueSet = new Set();
 
-      for (let item of matches) {
-        let digits = item.replace(/\D/g, '');
-        if (digits.length === 10) {
-          digits = cc + digits;
+      for (let token of tokens) {
+        const digits = token.replace(/\D/g, '');
+        if (!digits) continue;
+
+        // Agar 10 digit ya chhota hai toh country code missing hai
+        if (digits.length <= 10) {
+          return {
+            error: `Number "${token.trim()}" me country code nahi hai! Sabhi numbers country code ke saath daalo (jaise: 919876543210).`
+          };
         }
+
         if (digits.length >= 11 && digits.length <= 15) {
           uniqueSet.add(digits);
         }
       }
-      return Array.from(uniqueSet);
+
+      const list = Array.from(uniqueSet);
+      if (list.length === 0) {
+        return { error: 'Koi valid number nahi mila! Country code ke saath numbers daalo.' };
+      }
+
+      return { numbers: list };
     }
 
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
     async function startChecking() {
       const raw = document.getElementById('numberInput').value;
-      const numbers = extractCleanNumbers(raw);
+      const parsed = parseAndValidateNumbers(raw);
 
-      if (numbers.length === 0) {
-        alert('Koi valid number nahi mila!');
+      if (parsed.error) {
+        alert(parsed.error);
         return;
       }
 
+      const numbers = parsed.numbers;
       activeNumbers = [];
       isRunning = true;
       document.getElementById('outputBox').value = '';
@@ -167,7 +176,7 @@
       document.getElementById('startBtn').classList.add('hidden');
       document.getElementById('stopBtn').classList.remove('hidden');
 
-      const BATCH_SIZE = 50; // 50 numbers per request
+      const BATCH_SIZE = 50;
       let checked = 0;
 
       for (let i = 0; i < numbers.length; i += BATCH_SIZE) {
@@ -199,7 +208,6 @@
         checked += batch.length;
         document.getElementById('checkedCount').innerText = checked;
 
-        // Anti-ban delay (1.2 sec per 50 numbers)
         if (i + BATCH_SIZE < numbers.length && isRunning) {
           await sleep(1200);
         }
@@ -214,17 +222,34 @@
       isRunning = false;
     }
 
+    async function copyResults() {
+      if (activeNumbers.length === 0) {
+        alert('Copy karne ke liye abhi koi registered number nahi hai.');
+        return;
+      }
+      const text = activeNumbers.join('\n');
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch (e) {
+        const box = document.getElementById('outputBox');
+        box.select();
+        document.execCommand('copy');
+      }
+      const btn = document.getElementById('copyBtn');
+      const oldText = btn.innerText;
+      btn.innerText = `Copied (${activeNumbers.length})!`;
+      setTimeout(() => { btn.innerText = oldText; }, 2000);
+    }
+
     function downloadResults(type) {
       if (activeNumbers.length === 0) {
         alert('Abhi koi active number nahi hai.');
         return;
       }
-      let content = '';
-      if (type === 'csv') {
-        content = 'phone\n' + activeNumbers.join('\n');
-      } else {
-        content = activeNumbers.join('\n');
-      }
+      const content = type === 'csv'
+        ? 'phone\n' + activeNumbers.join('\n')
+        : activeNumbers.join('\n');
+
       const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
